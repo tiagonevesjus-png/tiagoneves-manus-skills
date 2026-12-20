@@ -44,25 +44,28 @@ Os testes de API e de navegador sobem um servidor local com banco vazio a cada e
 
 Precisa de uma conta Cloudflare. Confira os limites do plano escolhido antes de abrir o uso a mais pessoas [VERIFICAR].
 
-1. Entrar na conta: `npx wrangler login`
+1. Entrar na conta: `npx wrangler login` (ou definir `CLOUDFLARE_API_TOKEN` e `CLOUDFLARE_ACCOUNT_ID`).
 2. Criar o banco: `npx wrangler d1 create resolve` e copiar o `database_id` mostrado para `wrangler.jsonc`.
 3. Criar as tabelas: `npm run db:migrar:remoto`
-4. Publicar: `npm run deploy`. O endereço será parecido com `https://resolve.<sua-conta>.workers.dev`.
-5. Proteger o endereço com o Cloudflare Access (Zero Trust):
-   - crie uma aplicação para o endereço do Worker, com login por código enviado ao e-mail (One-time PIN) e uma política que permita só os e-mails do piloto;
-   - para o endereço `workers.dev`, siga a página oficial "Manage access to workers.dev": https://developers.cloudflare.com/workers/configuration/routing/workers-dev/
-   - em Access controls > Applications > (editar a aplicação) > Additional settings, copie o "Application Audience (AUD) Tag".
-6. Informar ao Worker os dados do Access, em `wrangler.jsonc`, bloco `vars`:
-   - `ACCESS_TEAM_DOMAIN`: `<sua-equipe>.cloudflareaccess.com`
-   - `ACCESS_AUD`: o AUD Tag copiado
-7. Gravar a lista de e-mails autorizados (segunda trava, conferida pelo próprio Worker): `npx wrangler secret put ALLOWED_EMAILS` e digitar os e-mails separados por vírgula.
+4. Publicar: `npm run deploy`. O endereço será parecido com `https://resolve.<sua-conta>.workers.dev`. Até o passo 7, o servidor recusa todos os acessos.
+5. Ativar o Zero Trust (é o serviço que faz o login):
+   - no painel, abrir Zero Trust, escolher o nome da equipe (vira `<nome>.cloudflareaccess.com`) e o plano Free. Segundo a documentação da Cloudflare, os dados de pagamento são pedidos mesmo no plano Free, sem cobrança;
+   - em Integrations > Identity providers, adicionar "One-time PIN" (login por código enviado ao e-mail). Organizações novas não vêm com ele ativado.
+6. Proteger o endereço com o Access:
+   - criar uma aplicação para o endereço do Worker, com uma política que permita só os e-mails do piloto e o login "One-time PIN";
+   - para o endereço `workers.dev`, seguir a página oficial "Manage access to workers.dev": https://developers.cloudflare.com/workers/configuration/routing/workers-dev/
+   - em Access controls > Applications > (editar a aplicação) > Additional settings, copiar o "Application Audience (AUD) Tag".
+7. Gravar os dados do Access e a lista de e-mails como segredos do Worker (ficam fora do repositório):
+   - `npx wrangler secret put ACCESS_TEAM_DOMAIN` e digitar `<nome>.cloudflareaccess.com`
+   - `npx wrangler secret put ACCESS_AUD` e colar o AUD Tag
+   - `npx wrangler secret put ALLOWED_EMAILS` e digitar os e-mails separados por vírgula (segunda trava, conferida pelo próprio Worker)
 8. Publicar de novo: `npm run deploy`
 
 Sem `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` e `ALLOWED_EMAILS`, o servidor recusa todos os acessos.
 
 ### Convidar a segunda pessoa
 
-Inclua o e-mail dela nos dois lugares: na política do Access e em `ALLOWED_EMAILS`. No primeiro acesso ela recebe um código por e-mail.
+Inclua o e-mail dela nos dois lugares: na política do Access e no segredo `ALLOWED_EMAILS` (`npx wrangler secret put ALLOWED_EMAILS` com a lista completa). No primeiro acesso ela recebe um código por e-mail.
 
 ### Instalar no celular
 

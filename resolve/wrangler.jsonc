@@ -23,10 +23,6 @@
   // Rede de segurança: expira ofertas vencidas mesmo com todos os aparelhos fechados.
   "triggers": { "crons": ["* * * * *"] },
   "vars": {
-    // Cloudflare Access (Zero Trust): domínio da equipe, ex.: minhaequipe.cloudflareaccess.com
-    "ACCESS_TEAM_DOMAIN": "",
-    // "Application Audience (AUD) Tag" do aplicativo criado no Access
-    "ACCESS_AUD": "",
     "OFERTA_SEGUNDOS": "60",
     "SINAL_SEGUNDOS": "30",
     "ONLINE_EXPIRA_MINUTOS": "10",
@@ -34,7 +30,9 @@
     "ANTECEDENCIA_MINUTOS": "60",
     "HORIZONTE_DIAS": "30"
   },
-  // ALLOWED_EMAILS (e-mails autorizados no piloto) fica fora deste arquivo:
-  // npx wrangler secret put ALLOWED_EMAILS
+  // Dados da conta ficam fora deste arquivo, como segredos do Worker:
+  //   npx wrangler secret put ACCESS_TEAM_DOMAIN  (ex.: minhaequipe.cloudflareaccess.com)
+  //   npx wrangler secret put ACCESS_AUD          ("Application Audience (AUD) Tag" do Access)
+  //   npx wrangler secret put ALLOWED_EMAILS      (e-mails autorizados, separados por vírgula)
   "observability": { "enabled": true }
 }
