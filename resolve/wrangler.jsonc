@@ -1,0 +1,40 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "resolve",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  // O Worker atende todas as rotas (inclusive os arquivos estáticos) para aplicar
+  // cabeçalhos de segurança e manter o service worker sob controle.
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": true
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "resolve",
+      // Troque pelo ID mostrado em `npx wrangler d1 create resolve`.
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  // Rede de segurança: expira ofertas vencidas mesmo com todos os aparelhos fechados.
+  "triggers": { "crons": ["* * * * *"] },
+  "vars": {
+    // Cloudflare Access (Zero Trust): domínio da equipe, ex.: minhaequipe.cloudflareaccess.com
+    "ACCESS_TEAM_DOMAIN": "",
+    // "Application Audience (AUD) Tag" do aplicativo criado no Access
+    "ACCESS_AUD": "",
+    "OFERTA_SEGUNDOS": "60",
+    "SINAL_SEGUNDOS": "30",
+    "ONLINE_EXPIRA_MINUTOS": "10",
+    "MAX_TENTATIVAS": "5",
+    "ANTECEDENCIA_MINUTOS": "60",
+    "HORIZONTE_DIAS": "30"
+  },
+  // ALLOWED_EMAILS (e-mails autorizados no piloto) fica fora deste arquivo:
+  // npx wrangler secret put ALLOWED_EMAILS
+  "observability": { "enabled": true }
+}
