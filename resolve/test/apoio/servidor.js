@@ -1,4 +1,5 @@
-// Sobe um `wrangler dev` local com banco D1 novo (vazio) para os testes.
+// Sobe um `wrangler dev` local com banco D1 novo (vazio) para os testes. A conta de
+// administração é criada pelo mesmo script do primeiro acesso em produção (scripts/acesso.mjs).
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -21,9 +22,15 @@ export async function iniciarServidor({ porta, vars = {} }) {
   const dir = mkdtempSync(path.join(tmpdir(), 'resolve-d1-'));
   const env = { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' };
   await executar('npx', ['wrangler', 'd1', 'migrations', 'apply', 'DB', '--local', '--persist-to', dir], env);
+  const saida = await executar(
+    'node',
+    ['scripts/acesso.mjs', '--local', '--persist-to', dir, '--admin', '--rotulo', 'Administração', '--json'],
+    env,
+  );
+  const admin = JSON.parse(saida.trim().split('\n').pop());
   const args = [
     'wrangler', 'dev', '--port', String(porta), '--ip', '127.0.0.1', '--persist-to', dir,
-    '--test-scheduled', '--show-interactive-dev-session=false', '--var', 'DEV_AUTH:1',
+    '--test-scheduled', '--show-interactive-dev-session=false',
   ];
   for (const [k, v] of Object.entries(vars)) args.push('--var', `${k}:${v}`);
   const proc = spawn('npx', args, { cwd: RAIZ, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
@@ -47,7 +54,18 @@ export async function iniciarServidor({ porta, vars = {} }) {
   }
   return {
     base,
+    admin,
     log: () => log,
+    // SQL direto no banco do teste (para simular dados antigos).
+    async sql(comando) {
+      const saida = await executar(
+        'npx',
+        ['wrangler', 'd1', 'execute', 'DB', '--local', '--persist-to', dir, '--json', '--command', comando],
+        env,
+      );
+      // A saída mistura avisos do wrangler; o JSON começa na linha que tem só "[".
+      return JSON.parse(saida.slice(saida.search(/^\[\s*$/m)))[0].results;
+    },
     async parar() {
       try {
         process.kill(-proc.pid, 'SIGTERM');
@@ -65,15 +83,37 @@ export async function iniciarServidor({ porta, vars = {} }) {
   };
 }
 
-// Cliente HTTP que se identifica como `email` (modo de desenvolvimento).
-export function conta(base, email) {
-  async function chamar(metodo, caminho, corpo) {
-    const headers = { 'X-Dev-Email': email };
-    if (corpo !== undefined) headers['Content-Type'] = 'application/json';
+// Entra com um código de acesso, como o app faz, e devolve um cliente com o cookie da sessão.
+// `ip` simula o cabeçalho CF-Connecting-IP (o wrangler dev repassa o valor enviado).
+export async function entrar(base, codigo, { ip } = {}) {
+  const r = await tentarEntrar(base, codigo, { ip });
+  if (r.status !== 200) throw new Error(`Não entrou (${r.status}): ${JSON.stringify(r.dados)}`);
+  return cliente(base, r.cookie);
+}
+
+export async function tentarEntrar(base, codigo, { ip, origem = base } = {}) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (origem) headers.Origin = origem;
+  if (ip) headers['CF-Connecting-IP'] = ip;
+  const resp = await fetch(`${base}/api/entrar`, { method: 'POST', headers, body: JSON.stringify({ codigo }) });
+  let dados = null;
+  try {
+    dados = await resp.json();
+  } catch {
+    /* sem corpo */
+  }
+  const setCookie = resp.headers.get('set-cookie') || '';
+  return { status: resp.status, dados, setCookie, cookie: setCookie.split(';')[0] };
+}
+
+export function cliente(base, cookie) {
+  async function chamar(metodo, caminho, corpo, extras = {}) {
+    const headers = { Cookie: cookie, ...extras };
+    if (corpo !== undefined && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
     const resp = await fetch(base + caminho, {
       method: metodo,
       headers,
-      body: corpo !== undefined ? JSON.stringify(corpo) : undefined,
+      body: corpo !== undefined ? (typeof corpo === 'string' ? corpo : JSON.stringify(corpo)) : undefined,
     });
     let dados = null;
     try {
@@ -81,10 +121,11 @@ export function conta(base, email) {
     } catch {
       /* sem corpo */
     }
-    return { status: resp.status, dados };
+    return { status: resp.status, dados, setCookie: resp.headers.get('set-cookie') || '' };
   }
   return {
-    email,
+    cookie,
+    chamar,
     get: (c) => chamar('GET', c),
     post: (c, b = {}) => chamar('POST', c, b),
     put: (c, b = {}) => chamar('PUT', c, b),

@@ -85,7 +85,7 @@ export function visaoOferta(o, cfg) {
 }
 
 export function visaoUsuario(u) {
-  return { id: u.id, email: u.email, nome: u.nome, telefone: u.telefone, criado_em: u.criado_em };
+  return { id: u.id, nome: u.nome, telefone: u.telefone, admin: !!u.admin, criado_em: u.criado_em };
 }
 
 export function visaoProfissional(p, cfg, agora) {

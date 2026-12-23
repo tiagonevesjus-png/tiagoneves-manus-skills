@@ -33,18 +33,6 @@ const NOMES_ETAPAS = { a_caminho: 'A caminho', chegou: 'Chegou ao local', em_and
 
 // ---------------------------------------------------------------- usuário
 
-export async function garantirUsuario(db, email, agora) {
-  let u = await db.prepare('SELECT * FROM usuarios WHERE email = ?').bind(email).first();
-  if (!u) {
-    await db
-      .prepare('INSERT INTO usuarios (id, email, criado_em, atualizado_em) VALUES (?, ?, ?, ?) ON CONFLICT(email) DO NOTHING')
-      .bind(novoId(), email, agora, agora)
-      .run();
-    u = await db.prepare('SELECT * FROM usuarios WHERE email = ?').bind(email).first();
-  }
-  return u;
-}
-
 export async function obterEu({ db, cfg, usuario, agora }) {
   const pro = await db.prepare('SELECT * FROM profissionais WHERE usuario_id = ?').bind(usuario.id).first();
   return {

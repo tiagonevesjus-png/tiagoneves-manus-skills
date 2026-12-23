@@ -1,7 +1,8 @@
 import { HttpError, json, lerCorpo } from './http.js';
-import { identificar, modoDevPermitido } from './auth.js';
+import { identificar, entrar, sair } from './auth.js';
 import { config, VERSAO } from './config.js';
 import * as d from './dominio.js';
+import * as acessos from './acessos.js';
 
 const rotas = [];
 
@@ -16,9 +17,16 @@ function rota(metodo, padrao, fn, { corpo = false } = {}) {
   rotas.push({ metodo, re, chaves, fn, corpo });
 }
 
-// Perfil
+// Perfil e acesso
 rota('GET', '/api/eu', (c) => d.obterEu(c));
 rota('PUT', '/api/eu', (c, p, b) => d.atualizarEu(c, b), { corpo: true });
+rota('POST', '/api/eu/codigo', (c) => acessos.novoCodigoProprio(c));
+
+// Administração do piloto
+rota('GET', '/api/admin/pessoas', (c) => acessos.listarPessoas(c));
+rota('POST', '/api/admin/pessoas', (c, p, b) => acessos.convidar(c, b), { corpo: true });
+rota('POST', '/api/admin/pessoas/:id/codigo', (c, p) => acessos.novoCodigoDe(c, p.id));
+rota('POST', '/api/admin/pessoas/:id/revogar', (c, p) => acessos.revogar(c, p.id));
 
 // Profissional
 rota('GET', '/api/profissional', (c) => d.obterPainelPro(c));
@@ -45,23 +53,15 @@ rota('POST', '/api/ofertas/:id/recusar', (c, p) => d.recusarOferta(c, p.id));
 rota('GET', '/api/estado', (c) => d.obterEstado(c));
 rota('GET', '/api/historico', (c) => d.obterHistorico(c));
 
-const EMAIL_DEV = /^[a-z0-9._+-]{1,64}@[a-z0-9.-]{1,64}\.[a-z]{2,}$/;
-
 async function rotasPublicas(request, env, url) {
   if (url.pathname === '/api/saude' && request.method === 'GET') {
     return json({ ok: true, versao: VERSAO });
   }
-  // Login de teste: só existe em localhost com DEV_AUTH=1.
-  if (url.pathname === '/api/dev/entrar' && request.method === 'POST' && modoDevPermitido(request, env)) {
-    const corpo = await lerCorpo(request);
-    const email = String(corpo.email || '').trim().toLowerCase();
-    if (!EMAIL_DEV.test(email)) throw new HttpError(400, 'E-mail de teste inválido.', 'validacao');
-    return json({ ok: true }, 200, {
-      'Set-Cookie': `dev_email=${encodeURIComponent(email)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`,
-    });
+  if (url.pathname === '/api/entrar' && request.method === 'POST') {
+    return entrar(request, env, url, config(env), Date.now());
   }
-  if (url.pathname === '/api/dev/sair' && request.method === 'POST' && modoDevPermitido(request, env)) {
-    return json({ ok: true }, 200, { 'Set-Cookie': 'dev_email=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' });
+  if (url.pathname === '/api/sair' && request.method === 'POST') {
+    return sair(request, env, url);
   }
   return null;
 }
@@ -81,10 +81,9 @@ export async function tratarApi(request, env, url) {
     throw new HttpError(existe ? 405 : 404, existe ? 'Método não permitido.' : 'Rota não encontrada.', existe ? 'metodo' : 'nao_encontrado');
   }
 
-  const identidade = await identificar(request, env);
   const agora = Date.now();
-  const usuario = await d.garantirUsuario(env.DB, identidade.email, agora);
-  const ctx = { db: env.DB, cfg: config(env), usuario, agora };
+  const { usuario, sessaoId } = await identificar(request, env, url, agora);
+  const ctx = { db: env.DB, cfg: config(env), usuario, sessaoId, agora };
 
   const m = url.pathname.match(r.re);
   const params = {};

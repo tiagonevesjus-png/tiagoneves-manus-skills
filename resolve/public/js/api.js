@@ -20,7 +20,6 @@ export async function api(metodo, caminho, corpo) {
       headers: corpo !== undefined ? { 'Content-Type': 'application/json' } : {},
       body: corpo !== undefined ? JSON.stringify(corpo) : undefined,
       credentials: 'same-origin',
-      redirect: 'manual',
       cache: 'no-store',
     });
   } catch {
@@ -28,11 +27,6 @@ export async function api(metodo, caminho, corpo) {
     throw new ErroApi('sem_conexao', 'Sem conexão com a internet. Tente de novo quando a conexão voltar.', 0);
   }
   sinalizar('resolve:conexao', true);
-  // Login do Cloudflare Access expirado: o servidor responde com redirecionamento.
-  if (resp.type === 'opaqueredirect' || resp.status === 0) {
-    sinalizar('resolve:sessao', 'expirada');
-    throw new ErroApi('sessao', 'Sua sessão expirou. Entre novamente.', 401);
-  }
   const tipo = resp.headers.get('Content-Type') || '';
   if (!tipo.includes('application/json')) {
     if (resp.status === 401 || resp.status === 403) {
@@ -44,9 +38,8 @@ export async function api(metodo, caminho, corpo) {
   const dados = await resp.json();
   if (!resp.ok) {
     const erro = (dados && dados.erro) || {};
+    // Sessão vencida, encerrada ou acesso revogado: o app volta para a tela de entrada.
     if (erro.codigo === 'sessao') sinalizar('resolve:sessao', 'expirada');
-    if (erro.codigo === 'nao_autorizado') sinalizar('resolve:sessao', 'nao_autorizado');
-    if (erro.codigo === 'login_dev') sinalizar('resolve:sessao', 'login_dev');
     throw new ErroApi(erro.codigo || 'erro', erro.mensagem || 'Algo deu errado.', resp.status, erro);
   }
   return dados;

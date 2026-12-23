@@ -28,11 +28,11 @@
     "ONLINE_EXPIRA_MINUTOS": "10",
     "MAX_TENTATIVAS": "5",
     "ANTECEDENCIA_MINUTOS": "60",
-    "HORIZONTE_DIAS": "30"
+    "HORIZONTE_DIAS": "30",
+    // Login por código de acesso (veja src/auth.js).
+    "SESSAO_DIAS": "90",
+    "LOGIN_MAX_FALHAS": "10",
+    "LOGIN_BLOQUEIO_MINUTOS": "15"
   },
-  // Dados da conta ficam fora deste arquivo, como segredos do Worker:
-  //   npx wrangler secret put ACCESS_TEAM_DOMAIN  (ex.: minhaequipe.cloudflareaccess.com)
-  //   npx wrangler secret put ACCESS_AUD          ("Application Audience (AUD) Tag" do Access)
-  //   npx wrangler secret put ALLOWED_EMAILS      (e-mails autorizados, separados por vírgula)
   "observability": { "enabled": true }
 }

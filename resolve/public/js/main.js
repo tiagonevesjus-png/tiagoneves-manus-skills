@@ -1,6 +1,6 @@
 import { html, render, useEffect, useState, useRef, useCallback } from '../vendor/preact-htm.js';
 import { Ctx, Toasts, Topo, ir } from './componentes.js';
-import { get, post } from './api.js';
+import { get } from './api.js';
 import { definirConta, lembrarConta, ultimaConta, ler, gravar } from './armazenamento.js';
 import { ModalOferta, liberarSom, alertar } from './oferta.js';
 import { TelaContratar } from './telas/contratar.js';
@@ -8,6 +8,7 @@ import { TelaAcompanhar } from './telas/acompanhar.js';
 import { TelaTrabalhar } from './telas/trabalhar.js';
 import { TelaPedidos } from './telas/pedidos.js';
 import { TelaPerfil, FormPerfil } from './telas/perfil.js';
+import { TelaEntrar } from './telas/entrar.js';
 import { STATUS } from './util.js';
 
 const VERSAO = '3.0.0';
@@ -15,6 +16,18 @@ const VERSAO = '3.0.0';
 function lerRota() {
   return location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
 }
+
+// Link de convite (#/entrar/CODIGO): o código sai da barra de endereço e do histórico na hora.
+function capturarConvite() {
+  const m = location.hash.match(/^#\/entrar\/([A-Za-z0-9-]{16,32})$/);
+  if (!m) return '';
+  history.replaceState(null, '', `${location.pathname}${location.search}#/`);
+  return m[1];
+}
+const conviteInicial = capturarConvite();
+
+const PERGUNTA_CONVITE =
+  'Este link é um convite do Resolve com código de acesso. Entrar com ele neste aparelho? Se houver outra conta conectada aqui, ela será desconectada.';
 
 // Atualização do service worker: avisa quando há versão nova esperando.
 let registroSW = null;
@@ -72,7 +85,7 @@ function App() {
   const [atualizacao, setAtualizacao] = useState(false);
   const [deslocamento, setDeslocamento] = useState(0);
   const [ofertasFechadas, setOfertasFechadas] = useState([]);
-  const [modoDev, setModoDev] = useState(['localhost', '127.0.0.1'].includes(location.hostname));
+  const [codigoConvite, setCodigoConvite] = useState('');
   const estadoRef = useRef(null);
   const consultando = useRef(false);
 
@@ -84,8 +97,8 @@ function App() {
 
   const carregarEu = useCallback(async () => {
     const r = await get('/api/eu');
-    definirConta(r.usuario.email);
-    lembrarConta(r.usuario.email);
+    definirConta(r.usuario.id);
+    lembrarConta(r.usuario.id);
     gravar('eu', r);
     setEu(r);
     setSessao(null);
@@ -129,9 +142,27 @@ function App() {
     }
   }, [avisar]);
 
+  // Depois de entrar: descarta o que estava na tela (pode ser de outra conta) e carrega a conta nova.
+  const entrou = useCallback(async () => {
+    estadoRef.current = null;
+    setEstado(null);
+    setOfertasFechadas([]);
+    await carregarEu();
+    setCodigoConvite('');
+  }, [carregarEu]);
+
+  const abrirConvite = useCallback((codigo) => {
+    if (ultimaConta() && !window.confirm(PERGUNTA_CONVITE)) return false;
+    setCodigoConvite(codigo);
+    setSessao('entrar');
+    return true;
+  }, []);
+
   // Rotas, conexão e sessão
   useEffect(() => {
     const h = () => {
+      const convite = capturarConvite();
+      if (convite) abrirConvite(convite);
       setRota(lerRota());
       window.scrollTo(0, 0);
     };
@@ -159,6 +190,10 @@ function App() {
   // Início: mostra a cópia local na hora e confirma com o servidor.
   useEffect(() => {
     (async () => {
+      if (conviteInicial && abrirConvite(conviteInicial)) {
+        setCarregando(false);
+        return;
+      }
       const conta = ultimaConta();
       if (conta) {
         definirConta(conta);
@@ -172,8 +207,8 @@ function App() {
       }
       try {
         await carregarEu();
-      } catch (e) {
-        if (e.codigo === 'login_dev') setModoDev(true);
+      } catch {
+        /* sem sessão: o evento da API leva à tela de entrada; sem conexão: fica a cópia local */
       } finally {
         setCarregando(false);
       }
@@ -204,7 +239,6 @@ function App() {
     estado,
     conectado,
     deslocamento,
-    modoDev,
     versao: VERSAO,
     avisar,
     carregarEu,
@@ -215,17 +249,13 @@ function App() {
   let corpo;
   if (carregando && !eu) {
     corpo = html`<div class="carregando-inicial"><div class="logo-grande">Resolve</div><p>Carregando…</p></div>`;
-  } else if (sessao === 'login_dev' || (modoDev && !eu)) {
-    corpo = html`<${LoginDev} aoEntrar=${async () => { await carregarEu(); setModoDev(true); }} />`;
-  } else if (sessao === 'nao_autorizado') {
-    corpo = html`<${TelaBloqueio}
-      titulo="Conta não autorizada"
-      texto="Esta conta não está na lista do piloto do Resolve. Peça o convite a quem administra o aplicativo, informando o seu e-mail."
-      botao="Entrar com outra conta"
-      acao=${() => (location.href = '/cdn-cgi/access/logout')}
+  } else if (sessao === 'entrar' || sessao === 'expirada') {
+    corpo = html`<${TelaEntrar}
+      key=${codigoConvite || 'digitar'}
+      codigoInicial=${codigoConvite}
+      aviso=${sessao === 'expirada' && eu ? 'Sua sessão terminou. Entre de novo com o seu código de acesso.' : ''}
+      aoEntrar=${entrou}
     />`;
-  } else if (sessao === 'expirada') {
-    corpo = html`<${TelaBloqueio} titulo="Sessão expirada" texto="Entre novamente para continuar." botao="Entrar" acao=${() => location.reload()} />`;
   } else if (!eu) {
     corpo = html`<${TelaBloqueio}
       titulo="Sem conexão"
@@ -301,35 +331,6 @@ function TelaBloqueio({ titulo, texto, botao, acao }) {
       <h2>${titulo}</h2>
       <p class="suave">${texto}</p>
       <button class="botao bloco" onClick=${acao}>${botao}</button>
-    </div>
-  </main>`;
-}
-
-function LoginDev({ aoEntrar }) {
-  const [email, setEmail] = useState('');
-  const [erro, setErro] = useState('');
-  async function entrar(e) {
-    e.preventDefault();
-    try {
-      await post('/api/dev/entrar', { email });
-      await aoEntrar();
-    } catch (err) {
-      setErro(err.message);
-    }
-  }
-  return html`<main class="conteudo" style="padding-top:14vh">
-    <div class="logo-grande" style="text-align:center;margin-bottom:16px">Resolve</div>
-    <div class="cartao">
-      <h2>Modo de desenvolvimento</h2>
-      <p class="suave">Ambiente local de testes. Entre com qualquer e-mail para simular uma conta.</p>
-      <form onSubmit=${entrar}>
-        <div class="campo">
-          <label for="dev-email">E-mail de teste</label>
-          <input id="dev-email" type="email" value=${email} onInput=${(e) => setEmail(e.target.value)} required />
-        </div>
-        ${erro ? html`<div class="aviso erro">${erro}</div>` : null}
-        <button class="botao bloco" type="submit">Entrar</button>
-      </form>
     </div>
   </main>`;
 }

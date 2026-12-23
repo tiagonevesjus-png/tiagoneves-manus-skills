@@ -2,6 +2,7 @@ import { tratarApi } from './rotas.js';
 import { respostaErro } from './http.js';
 import { config } from './config.js';
 import { processarVencidas } from './despacho.js';
+import { limparAcessosVencidos } from './auth.js';
 
 const CSP = [
   "default-src 'self'",
@@ -48,8 +49,13 @@ export default {
     return comSeguranca(resposta, url.pathname);
   },
 
-  // Cron de 1 em 1 minuto: expira ofertas e encaminha pedidos mesmo com os aparelhos fechados.
+  // Cron de 1 em 1 minuto: expira ofertas e encaminha pedidos mesmo com os aparelhos fechados,
+  // e apaga sessões vencidas e contagens antigas de tentativas de login (consultas por índice
+  // ou em tabela pequena: custo desprezível no plano gratuito).
   async scheduled(evento, env, ctx) {
-    ctx.waitUntil(processarVencidas(env.DB, config(env), Date.now(), 100));
+    const cfg = config(env);
+    const agora = Date.now();
+    ctx.waitUntil(processarVencidas(env.DB, cfg, agora, 100));
+    ctx.waitUntil(limparAcessosVencidos(env.DB, cfg, agora));
   },
 };

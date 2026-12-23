@@ -2,14 +2,19 @@
 // Cada cenário usa uma região própria (~55 km de distância) para não interferir nos demais.
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { iniciarServidor, conta, esperar } from '../apoio/servidor.js';
+import { iniciarServidor, entrar, tentarEntrar, cliente, esperar } from '../apoio/servidor.js';
 import { localParaUtc, partesLocais } from '../../src/agenda.js';
 
 const OFERTA_S = 3;
 const SINAL_S = 15;
+const MAX_FALHAS = 3;
 const FUSO = 'America/Sao_Paulo';
 let srv;
+let adm;
 let contador = 0;
+let ipTeste = 0;
+// Endereços da faixa reservada para documentação (RFC 5737), um por cenário de bloqueio.
+const novoIp = () => `203.0.113.${++ipTeste}`;
 
 function regiao() {
   contador += 1;
@@ -21,9 +26,20 @@ function regiao() {
   });
 }
 
-function nova(nome) {
+// Pessoa convidada pela administração, já conectada com o código do convite.
+async function convite(nome) {
   contador += 1;
-  return conta(srv.base, `${nome}-${contador}-${Date.now()}@teste.dev`);
+  const r = await adm.post('/api/admin/pessoas', { rotulo: `${nome} ${contador}` });
+  assert.equal(r.status, 200, JSON.stringify(r.dados));
+  return r.dados;
+}
+
+async function nova(nome) {
+  const c = await convite(nome);
+  const pessoa = await entrar(srv.base, c.codigo);
+  pessoa.id = c.pessoa.id;
+  pessoa.codigo = c.codigo;
+  return pessoa;
 }
 
 const TODOS_OS_DIAS = [0, 1, 2, 3, 4, 5, 6].map((d) => ({ dia_semana: d, inicio_min: 0, fim_min: 1440 }));
@@ -91,8 +107,9 @@ function dataLocal(ms) {
 before(async () => {
   srv = await iniciarServidor({
     porta: 8810,
-    vars: { OFERTA_SEGUNDOS: OFERTA_S, SINAL_SEGUNDOS: SINAL_S, ALLOWED_EMAILS: '*' },
+    vars: { OFERTA_SEGUNDOS: OFERTA_S, SINAL_SEGUNDOS: SINAL_S, LOGIN_MAX_FALHAS: MAX_FALHAS },
   });
+  adm = await entrar(srv.base, srv.admin.codigo);
 });
 
 after(async () => {
@@ -100,16 +117,21 @@ after(async () => {
 });
 
 describe('autenticação e perfil', () => {
-  it('recusa acesso sem identificação', async () => {
-    const r = await fetch(`${srv.base}/api/estado`);
+  it('recusa acesso sem sessão ou com cookie inventado', async () => {
+    assert.equal((await fetch(`${srv.base}/api/estado`)).status, 401);
+    const falso = cliente(srv.base, `resolve_sessao=${'a'.repeat(43)}`);
+    const r = await falso.get('/api/eu');
     assert.equal(r.status, 401);
+    assert.equal(r.dados.erro.codigo, 'sessao');
   });
 
-  it('cria a conta no primeiro acesso e valida o telefone', async () => {
-    const a = nova('ana');
+  it('pessoa convidada entra com o código, completa o perfil e não vê dados de acesso', async () => {
+    const a = await nova('ana');
     const eu = await a.get('/api/eu');
     assert.equal(eu.status, 200);
-    assert.equal(eu.dados.usuario.email, a.email);
+    assert.deepEqual(Object.keys(eu.dados.usuario).sort(), ['admin', 'criado_em', 'id', 'nome', 'telefone']);
+    assert.equal(eu.dados.usuario.admin, false);
+    assert.equal(eu.dados.usuario.nome, '', 'o nome dado no convite fica só com a administração');
     assert.equal(eu.dados.profissional, null);
     const ruim = await a.put('/api/eu', { nome: 'Ana', telefone: '123' });
     assert.equal(ruim.status, 400);
@@ -118,28 +140,194 @@ describe('autenticação e perfil', () => {
     assert.equal(depois.dados.usuario.telefone, '5511988887777');
   });
 
-  it('bloqueia envio vindo de outro site', async () => {
-    const r = await fetch(`${srv.base}/api/eu`, {
-      method: 'PUT',
-      headers: { 'X-Dev-Email': 'x@teste.dev', 'Content-Type': 'application/json', Origin: 'https://site-malicioso.example' },
-      body: JSON.stringify({ nome: 'X', telefone: '' }),
-    });
+  it('bloqueia envio vindo de outro site, inclusive na entrada', async () => {
+    const a = await nova('origem');
+    const r = await a.chamar('PUT', '/api/eu', { nome: 'X', telefone: '' }, { Origin: 'https://site-malicioso.example' });
     assert.equal(r.status, 403);
+    const e = await tentarEntrar(srv.base, a.codigo, { origem: 'https://site-malicioso.example' });
+    assert.equal(e.status, 403);
+    assert.equal(e.setCookie, '');
   });
 
   it('exige JSON nas alterações', async () => {
-    const r = await fetch(`${srv.base}/api/eu`, {
-      method: 'PUT',
-      headers: { 'X-Dev-Email': 'x@teste.dev', 'Content-Type': 'text/plain' },
-      body: 'nome=X',
-    });
+    const a = await nova('json');
+    const r = await a.chamar('PUT', '/api/eu', 'nome=X', { 'Content-Type': 'text/plain' });
     assert.equal(r.status, 415);
+  });
+});
+
+describe('acesso por código', () => {
+  it('aceita o código digitado de várias formas e grava cookie protegido', async () => {
+    const c = await convite('formas');
+    const bruto = c.codigo.replace(/-/g, '');
+    const variacoes = [bruto.toLowerCase(), ` ${c.codigo.replace(/-/g, ' ')} `];
+    if (bruto.includes('0')) variacoes.push(bruto.replace(/0/g, 'O'));
+    if (bruto.includes('1')) variacoes.push(bruto.replace(/1/g, 'l'));
+    for (const v of variacoes) {
+      const r = await tentarEntrar(srv.base, v);
+      assert.equal(r.status, 200, `${v}: ${JSON.stringify(r.dados)}`);
+      assert.match(r.setCookie, /^resolve_sessao=[A-Za-z0-9_-]{43}; Path=\/; HttpOnly; SameSite=Lax; Max-Age=7776000$/);
+    }
+  });
+
+  it('sair encerra a sessão no servidor e apaga o cookie', async () => {
+    const a = await nova('sair');
+    assert.equal((await a.get('/api/eu')).status, 200);
+    const r = await a.post('/api/sair');
+    assert.equal(r.status, 200);
+    assert.match(r.setCookie, /Max-Age=0/);
+    assert.equal((await a.get('/api/eu')).status, 401, 'o cookie antigo não vale mais');
+    assert.equal((await cliente(srv.base, '').post('/api/sair')).status, 200, 'sair sem sessão não falha');
+  });
+
+  it('entrar com outro código no mesmo aparelho encerra a sessão anterior', async () => {
+    const a = await nova('troca-a');
+    const b = await convite('troca-b');
+    const r = await a.chamar('POST', '/api/entrar', { codigo: b.codigo }, { Origin: srv.base });
+    assert.equal(r.status, 200);
+    assert.equal((await a.get('/api/eu')).status, 401);
+    const outra = cliente(srv.base, r.setCookie.split(';')[0]);
+    assert.equal((await outra.get('/api/eu')).dados.usuario.id, b.pessoa.id);
+  });
+
+  it('código errado conta tentativas e bloqueia o IP, mesmo com o código certo; outro IP segue entrando', async () => {
+    const c = await convite('bloqueio');
+    const ip = novoIp();
+    for (let i = 1; i < MAX_FALHAS; i++) {
+      const r = await tentarEntrar(srv.base, 'ZZZZ-ZZZZ-ZZZZ-ZZZZ', { ip });
+      assert.equal(r.status, 401);
+      assert.equal(r.dados.erro.codigo, 'codigo_invalido');
+      assert.equal(r.dados.erro.restantes, MAX_FALHAS - i);
+    }
+    const ultima = await tentarEntrar(srv.base, 'ZZZZ-ZZZZ-ZZZZ-ZZZZ', { ip });
+    assert.equal(ultima.status, 429);
+    assert.equal(ultima.dados.erro.codigo, 'bloqueado');
+    assert.equal(ultima.dados.erro.espera_s, 15 * 60);
+    const certo = await tentarEntrar(srv.base, c.codigo, { ip });
+    assert.equal(certo.status, 429, 'bloqueado mesmo com o código certo');
+    assert.equal(certo.setCookie, '');
+    assert.equal((await tentarEntrar(srv.base, c.codigo, { ip: novoIp() })).status, 200);
+  });
+
+  it('código com formato inválido é recusado sem contar tentativa', async () => {
+    const c = await convite('formato');
+    const ip = novoIp();
+    for (let i = 0; i < MAX_FALHAS + 2; i++) {
+      const r = await tentarEntrar(srv.base, 'abc', { ip });
+      assert.equal(r.status, 400);
+      assert.equal(r.dados.erro.codigo, 'codigo_formato');
+    }
+    assert.equal((await tentarEntrar(srv.base, c.codigo, { ip })).status, 200);
+  });
+
+  it('novo código: o anterior deixa de valer, os outros aparelhos saem e este continua', async () => {
+    const c = await convite('novo-codigo');
+    const celular = await entrar(srv.base, c.codigo);
+    const computador = await entrar(srv.base, c.codigo);
+    const r = await celular.post('/api/eu/codigo');
+    assert.equal(r.status, 200);
+    assert.match(r.dados.codigo, /^[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){3}$/);
+    assert.equal((await celular.get('/api/eu')).status, 200);
+    assert.equal((await computador.get('/api/eu')).status, 401);
+    assert.equal((await tentarEntrar(srv.base, c.codigo, { ip: novoIp() })).status, 401);
+    assert.equal((await tentarEntrar(srv.base, r.dados.codigo, { ip: novoIp() })).status, 200);
+  });
+
+  it('só a administração lista, convida, gera código e revoga', async () => {
+    const a = await nova('comum');
+    assert.equal((await a.get('/api/admin/pessoas')).status, 403);
+    assert.equal((await a.post('/api/admin/pessoas', { rotulo: 'Outra pessoa' })).status, 403);
+    assert.equal((await a.post(`/api/admin/pessoas/${srv.admin.id}/codigo`)).status, 403);
+    assert.equal((await a.post(`/api/admin/pessoas/${srv.admin.id}/revogar`)).status, 403);
+    assert.equal((await adm.post('/api/admin/pessoas', { rotulo: 'X' })).status, 400, 'nome do convite muito curto');
+    assert.equal((await adm.post('/api/admin/pessoas/inexistente/codigo')).status, 404);
+    const lista = await adm.get('/api/admin/pessoas');
+    assert.equal(lista.status, 200);
+    const eu = lista.dados.pessoas.find((p) => p.eu);
+    assert.equal(eu.id, srv.admin.id);
+    assert.equal(eu.admin, true);
+    const comum = lista.dados.pessoas.find((p) => p.id === a.id);
+    assert.equal(comum.aparelhos, 1);
+    assert.equal(comum.ativo, true);
+    assert.equal(JSON.stringify(lista.dados).includes('codigo_hash'), false, 'resumo do código nunca sai do servidor');
+    const proprio = await adm.post(`/api/admin/pessoas/${srv.admin.id}/revogar`);
+    assert.equal(proprio.status, 400, 'ninguém revoga o próprio acesso');
+  });
+
+  it('revogar derruba as sessões, tira o profissional de online e repassa a oferta; reativar dá código novo', async () => {
+    const R = regiao();
+    const b = await nova('revogado');
+    const c = await nova('substituto');
+    await profissional(b, { nome: 'Bruno Revogado', local: R(300) });
+    await profissional(c, { nome: 'Caio Substituto', local: R(900) });
+    const a = await nova('cliente-revogacao');
+    await perfil(a, 'Alice');
+    const id = (await a.post('/api/pedidos', pedidoBase(R()))).dados.pedido.id;
+    assert.ok((await estado(b)).oferta, 'o mais próximo recebe primeiro');
+    assert.equal((await adm.post(`/api/admin/pessoas/${b.id}/revogar`)).status, 200);
+    assert.equal((await b.get('/api/eu')).status, 401);
+    assert.equal((await tentarEntrar(srv.base, b.codigo, { ip: novoIp() })).status, 401);
+    const oferta = (await estado(c)).oferta;
+    assert.equal(oferta && oferta.pedido_id, id, 'a oferta seguiu para o próximo na hora');
+    const busca = await a.get(`/api/profissionais?categoria=eletricista&lat=${R().lat}&lng=${R().lng}&raio=5`);
+    assert.equal(busca.dados.profissionais.some((p) => p.profissional_id === b.id), false);
+    const lista = (await adm.get('/api/admin/pessoas')).dados.pessoas;
+    assert.equal(lista.find((p) => p.id === b.id).ativo, false);
+    const re = await adm.post(`/api/admin/pessoas/${b.id}/codigo`);
+    assert.equal(re.status, 200);
+    const volta = await entrar(srv.base, re.dados.codigo, { ip: novoIp() });
+    assert.equal((await volta.get('/api/eu')).dados.usuario.nome, 'Bruno Revogado', 'os dados da conta continuam');
+    assert.equal((await adm.get('/api/admin/pessoas')).dados.pessoas.find((p) => p.id === b.id).ativo, true);
+  });
+
+  it('sessão vencida é recusada e o agendamento apaga sessões vencidas e tentativas antigas', async () => {
+    const a = await nova('limpeza');
+    const b = await nova('limpeza-ativa');
+    const ipBloqueado = novoIp();
+    for (let i = 0; i < MAX_FALHAS; i++) await tentarEntrar(srv.base, 'ZZZZ-ZZZZ-ZZZZ-ZZZZ', { ip: ipBloqueado });
+    const ipAntigo = novoIp();
+    await tentarEntrar(srv.base, 'ZZZZ-ZZZZ-ZZZZ-ZZZZ', { ip: ipAntigo });
+    // Envelhece a sessão de A e a contagem de ipAntigo direto no banco.
+    await srv.sql(`UPDATE sessoes SET expira_em = 1000 WHERE usuario_id = '${a.id}'`);
+    await srv.sql("UPDATE tentativas_login SET janela_inicio = 1000 WHERE bloqueado_ate = 0");
+    assert.equal((await a.get('/api/eu')).status, 401, 'sessão vencida não vale, mesmo antes da limpeza');
+    const contar = async () => ({
+      vencida: (await srv.sql(`SELECT COUNT(*) AS n FROM sessoes WHERE usuario_id = '${a.id}'`))[0].n,
+      ativa: (await srv.sql(`SELECT COUNT(*) AS n FROM sessoes WHERE usuario_id = '${b.id}'`))[0].n,
+      antigas: (await srv.sql('SELECT COUNT(*) AS n FROM tentativas_login WHERE janela_inicio = 1000'))[0].n,
+      bloqueios: (await srv.sql(`SELECT COUNT(*) AS n FROM tentativas_login WHERE bloqueado_ate > ${Date.now()}`))[0].n,
+    });
+    const antes = await contar();
+    assert.equal(antes.vencida, 1);
+    assert.ok(antes.antigas >= 1 && antes.bloqueios >= 1, JSON.stringify(antes));
+    const r = await fetch(`${srv.base}/__scheduled?cron=*+*+*+*+*`);
+    assert.equal(r.status, 200);
+    let depois = await contar();
+    for (let i = 0; i < 10 && (depois.vencida || depois.antigas); i++) {
+      await esperar(300);
+      depois = await contar();
+    }
+    assert.equal(depois.vencida, 0, 'sessão vencida apagada');
+    assert.equal(depois.antigas, 0, 'contagem antiga apagada');
+    assert.equal(depois.ativa, 1, 'sessão válida continua');
+    assert.equal(depois.bloqueios, antes.bloqueios, 'bloqueio em vigor continua');
+    assert.equal((await tentarEntrar(srv.base, b.codigo, { ip: ipBloqueado })).status, 429);
+  });
+
+  it('administração gera novo código para outra pessoa e desconecta os aparelhos dela', async () => {
+    const a = await nova('perdeu-codigo');
+    const r = await adm.post(`/api/admin/pessoas/${a.id}/codigo`);
+    assert.equal(r.status, 200);
+    assert.equal((await a.get('/api/eu')).status, 401);
+    assert.equal((await tentarEntrar(srv.base, a.codigo, { ip: novoIp() })).status, 401);
+    assert.equal((await tentarEntrar(srv.base, r.dados.codigo, { ip: novoIp() })).status, 200);
+    assert.equal((await adm.get('/api/eu')).status, 200, 'a administração continua conectada');
   });
 });
 
 describe('disponibilidade do profissional', () => {
   it('não deixa ficar online com pendências', async () => {
-    const b = nova('bia');
+    const b = await nova('bia');
     const r = await b.post('/api/profissional/online', { online: true, lat: -20, lng: -46 });
     assert.equal(r.status, 409);
     assert.ok(r.dados.erro.pendencias.length >= 2);
@@ -147,9 +335,9 @@ describe('disponibilidade do profissional', () => {
 
   it('busca respeita o raio e não expõe a posição exata do profissional', async () => {
     const R = regiao();
-    const b = nova('bruno');
+    const b = await nova('bruno');
     await profissional(b, { nome: 'Bruno Lima', local: R(3000, 0) });
-    const a = nova('alice');
+    const a = await nova('alice');
     const cli = R();
     const q = (raio) => `/api/profissionais?categoria=eletricista&lat=${cli.lat}&lng=${cli.lng}&raio=${raio}`;
     let r = await a.get(q(2));
@@ -167,9 +355,9 @@ describe('disponibilidade do profissional', () => {
 
   it('sem sinal do aplicativo o profissional some da busca e volta ao abrir', async () => {
     const R = regiao();
-    const b = nova('bento');
+    const b = await nova('bento');
     await profissional(b, { nome: 'Bento', local: R(500) });
-    const a = nova('aline');
+    const a = await nova('aline');
     const q = `/api/profissionais?categoria=eletricista&lat=${R().lat}&lng=${R().lng}&raio=2`;
     assert.equal((await a.get(q)).dados.profissionais.length, 1);
     await esperar((SINAL_S + 1) * 1000);
@@ -183,9 +371,9 @@ describe('disponibilidade do profissional', () => {
 describe('solicitação imediata', () => {
   it('fluxo completo com aceite e etapas, protegendo endereço e telefone', async () => {
     const R = regiao();
-    const b = nova('beto');
+    const b = await nova('beto');
     const servico = await profissional(b, { nome: 'Beto Alves', local: R(1000) });
-    const a = nova('amanda');
+    const a = await nova('amanda');
     await perfil(a, 'Amanda Reis');
     const criar = await a.post('/api/pedidos', pedidoBase(R(), { profissional_id: (await b.get('/api/eu')).dados.usuario.id, servico_id: servico }));
     assert.equal(criar.status, 200, JSON.stringify(criar.dados));
@@ -250,10 +438,10 @@ describe('solicitação imediata', () => {
 
   it('quem acabou de concluir volta a receber chamado imediato; o intervalo vale para agendamentos', async () => {
     const R = regiao();
-    const b = nova('bento');
+    const b = await nova('bento');
     await profissional(b, { nome: 'Bento', local: R(700), duracao: 60, intervalo: 240 });
     const bId = (await b.get('/api/eu')).dados.usuario.id;
-    const a = nova('aurora');
+    const a = await nova('aurora');
     await perfil(a, 'Aurora');
     const id1 = (await a.post('/api/pedidos', pedidoBase(R(), { encaminhar: false }))).dados.pedido.id;
     const o1 = (await estado(b)).oferta;
@@ -288,11 +476,11 @@ describe('solicitação imediata', () => {
 
   it('recusa encaminha ao próximo profissional por distância', async () => {
     const R = regiao();
-    const b = nova('bea');
-    const c = nova('caio');
+    const b = await nova('bea');
+    const c = await nova('caio');
     await profissional(b, { nome: 'Bea', local: R(800) });
     await profissional(c, { nome: 'Caio', local: R(1600) });
-    const a = nova('artur');
+    const a = await nova('artur');
     await perfil(a, 'Artur');
     const criar = await a.post('/api/pedidos', pedidoBase(R()));
     const id = criar.dados.pedido.id;
@@ -318,11 +506,11 @@ describe('solicitação imediata', () => {
 
   it('sem autorização de encaminhamento, a recusa encerra a busca', async () => {
     const R = regiao();
-    const b = nova('bel');
-    const c = nova('cris');
+    const b = await nova('bel');
+    const c = await nova('cris');
     const s = await profissional(b, { nome: 'Bel', local: R(500) });
     await profissional(c, { nome: 'Cris', local: R(900) });
-    const a = nova('aldo');
+    const a = await nova('aldo');
     await perfil(a, 'Aldo');
     const bId = (await b.get('/api/eu')).dados.usuario.id;
     const criar = await a.post('/api/pedidos', pedidoBase(R(), { profissional_id: bId, servico_id: s, encaminhar: false }));
@@ -335,11 +523,11 @@ describe('solicitação imediata', () => {
 
   it('oferta expira em 60 s (3 s no teste) e segue para o próximo; sem mais ninguém, encerra', async () => {
     const R = regiao();
-    const b = nova('bia');
-    const c = nova('caua');
+    const b = await nova('bia');
+    const c = await nova('caua');
     await profissional(b, { nome: 'Bia', local: R(400) });
     await profissional(c, { nome: 'Caua', local: R(700) });
-    const a = nova('ana');
+    const a = await nova('ana');
     await perfil(a, 'Ana');
     const id = (await a.post('/api/pedidos', pedidoBase(R()))).dados.pedido.id;
     const ofertaB = (await estado(b)).oferta;
@@ -363,9 +551,9 @@ describe('solicitação imediata', () => {
 
   it('o agendamento de 1 minuto (cron) expira ofertas com todos os aparelhos fechados', async () => {
     const R = regiao();
-    const b = nova('bianca');
+    const b = await nova('bianca');
     await profissional(b, { nome: 'Bianca', local: R(300) });
-    const a = nova('abel');
+    const a = await nova('abel');
     await perfil(a, 'Abel');
     const id = (await a.post('/api/pedidos', pedidoBase(R()))).dados.pedido.id;
     await esperar(OFERTA_S * 1000 + 600);
@@ -384,11 +572,11 @@ describe('solicitação imediata', () => {
 
   it('respeita o preço inicial máximo no encaminhamento automático', async () => {
     const R = regiao();
-    const caro = nova('caro');
-    const barato = nova('barato');
+    const caro = await nova('caro');
+    const barato = await nova('barato');
     await profissional(caro, { nome: 'Caro', local: R(300), preco: 15000 });
     await profissional(barato, { nome: 'Barato', local: R(1500), preco: 8000 });
-    const a = nova('ari');
+    const a = await nova('ari');
     await perfil(a, 'Ari');
     await a.post('/api/pedidos', pedidoBase(R(), { preco_max_centavos: 10000 }));
     assert.equal((await estado(caro)).oferta, null, 'ofereceu acima do teto');
@@ -397,7 +585,7 @@ describe('solicitação imediata', () => {
 
   it('quem é cliente e profissional não recebe o próprio pedido', async () => {
     const R = regiao();
-    const a = nova('duplo');
+    const a = await nova('duplo');
     await profissional(a, { nome: 'Duplo', local: R(100) });
     const id = (await a.post('/api/pedidos', pedidoBase(R()))).dados.pedido.id;
     const e = await estado(a);
@@ -410,11 +598,11 @@ describe('solicitação imediata', () => {
 
   it('profissional que fica offline libera a oferta na hora', async () => {
     const R = regiao();
-    const b = nova('beni');
-    const c = nova('ciro');
+    const b = await nova('beni');
+    const c = await nova('ciro');
     await profissional(b, { nome: 'Beni', local: R(200) });
     await profissional(c, { nome: 'Ciro', local: R(600) });
-    const a = nova('aya');
+    const a = await nova('aya');
     await perfil(a, 'Aya');
     await a.post('/api/pedidos', pedidoBase(R()));
     assert.ok((await estado(b)).oferta);
@@ -424,9 +612,9 @@ describe('solicitação imediata', () => {
 
   it('mesma chave não duplica pedido e só há uma busca por vez', async () => {
     const R = regiao();
-    const b = nova('bob');
+    const b = await nova('bob');
     await profissional(b, { nome: 'Bob', local: R(200) });
-    const a = nova('ada');
+    const a = await nova('ada');
     await perfil(a, 'Ada');
     const corpo = pedidoBase(R());
     const [r1, r2] = await Promise.all([a.post('/api/pedidos', corpo), a.post('/api/pedidos', corpo)]);
@@ -440,9 +628,9 @@ describe('solicitação imediata', () => {
 
   it('dois toques simultâneos em aceitar resultam em um único aceite', async () => {
     const R = regiao();
-    const b = nova('bina');
+    const b = await nova('bina');
     await profissional(b, { nome: 'Bina', local: R(200) });
-    const a = nova('aurea');
+    const a = await nova('aurea');
     await perfil(a, 'Aurea');
     await a.post('/api/pedidos', pedidoBase(R()));
     const o = (await estado(b)).oferta;
@@ -452,10 +640,10 @@ describe('solicitação imediata', () => {
 
   it('dois clientes ao mesmo tempo: o profissional recebe uma oferta por vez', async () => {
     const R = regiao();
-    const b = nova('bara');
+    const b = await nova('bara');
     await profissional(b, { nome: 'Bara', local: R(200) });
-    const a1 = nova('cli1');
-    const a2 = nova('cli2');
+    const a1 = await nova('cli1');
+    const a2 = await nova('cli2');
     await perfil(a1, 'Cliente Um');
     await perfil(a2, 'Cliente Dois');
     const [r1, r2] = await Promise.all([a1.post('/api/pedidos', pedidoBase(R())), a2.post('/api/pedidos', pedidoBase(R(50)))]);
@@ -465,7 +653,7 @@ describe('solicitação imediata', () => {
 
   it('validações de entrada', async () => {
     const R = regiao();
-    const a = nova('val');
+    const a = await nova('val');
     await perfil(a, 'Val');
     assert.equal((await a.post('/api/pedidos', pedidoBase(R(), { raio_km: 3 }))).status, 400);
     assert.equal((await a.post('/api/pedidos', pedidoBase(R(), { categoria: 'astronauta' }))).status, 400);
@@ -475,7 +663,7 @@ describe('solicitação imediata', () => {
       400,
       'aceitou agendamento sem antecedência',
     );
-    const semPerfil = nova('semperfil');
+    const semPerfil = await nova('semperfil');
     assert.equal((await semPerfil.post('/api/pedidos', pedidoBase(R()))).status, 409);
   });
 });
@@ -483,10 +671,10 @@ describe('solicitação imediata', () => {
 describe('agendamento', () => {
   it('lista horários, reserva e impede conflito na agenda', async () => {
     const R = regiao();
-    const b = nova('bianor');
+    const b = await nova('bianor');
     const s = await profissional(b, { nome: 'Bianor', local: R(500), duracao: 60, intervalo: 30 });
     const bId = (await b.get('/api/eu')).dados.usuario.id;
-    const a = nova('agenda');
+    const a = await nova('agenda');
     await perfil(a, 'Agenda');
     const dez = amanha(10);
     const data = dataLocal(dez);
@@ -510,7 +698,7 @@ describe('agendamento', () => {
     assert.ok(inicios.includes(amanha(11.5)), '11h30 deveria estar livre');
 
     // Outro cliente tenta o mesmo profissional às 10h30: não é elegível.
-    const d = nova('outro');
+    const d = await nova('outro');
     await perfil(d, 'Outro Cliente');
     const conflito = await d.post(
       '/api/pedidos',
@@ -527,14 +715,14 @@ describe('agendamento', () => {
 
   it('respeita os horários semanais do profissional', async () => {
     const R = regiao();
-    const b = nova('bruna');
+    const b = await nova('bruna');
     const s = await profissional(b, {
       nome: 'Bruna',
       local: R(500),
       intervalos: [0, 1, 2, 3, 4, 5, 6].map((d) => ({ dia_semana: d, inicio_min: 14 * 60, fim_min: 18 * 60 })),
     });
     const bId = (await b.get('/api/eu')).dados.usuario.id;
-    const a = nova('agnes');
+    const a = await nova('agnes');
     await perfil(a, 'Agnes');
     const data = dataLocal(amanha(10));
     const h = await a.get(
@@ -551,13 +739,13 @@ describe('agendamento', () => {
 
   it('conflito descoberto no aceite vira recusa automática e segue a fila', async () => {
     const R = regiao();
-    const b = nova('bosco');
-    const c = nova('celia');
+    const b = await nova('bosco');
+    const c = await nova('celia');
     const s = await profissional(b, { nome: 'Bosco', local: R(300), duracao: 60, intervalo: 0 });
     await profissional(c, { nome: 'Celia', local: R(900) });
     const bId = (await b.get('/api/eu')).dados.usuario.id;
     // Reserva agendada de Bosco para daqui a pouco.
-    const a1 = nova('primeiro');
+    const a1 = await nova('primeiro');
     await perfil(a1, 'Primeiro');
     // Entre 1h30 e 3h à frente, sem atravessar a meia-noite local.
     let inicio = Math.ceil((Date.now() + 90 * 60000) / 1800000) * 1800000;
@@ -566,7 +754,7 @@ describe('agendamento', () => {
     const o1 = (await estado(b)).oferta;
     assert.equal((await b.post(`/api/ofertas/${o1.id}/aceitar`)).status, 200);
     // Pedido imediato cabe na agenda quando é oferecido...
-    const a2 = nova('segundo');
+    const a2 = await nova('segundo');
     await perfil(a2, 'Segundo');
     const id2 = (await a2.post('/api/pedidos', pedidoBase(R()))).dados.pedido.id;
     const o2 = (await estado(b)).oferta;
@@ -584,9 +772,9 @@ describe('agendamento', () => {
 describe('cancelamento e proteção dos dados', () => {
   it('cliente cancela durante a busca e a oferta some do profissional', async () => {
     const R = regiao();
-    const b = nova('baltazar');
+    const b = await nova('baltazar');
     await profissional(b, { nome: 'Baltazar', local: R(300) });
-    const a = nova('arlete');
+    const a = await nova('arlete');
     await perfil(a, 'Arlete');
     const id = (await a.post('/api/pedidos', pedidoBase(R()))).dados.pedido.id;
     const o = (await estado(b)).oferta;
@@ -600,9 +788,9 @@ describe('cancelamento e proteção dos dados', () => {
 
   it('profissional cancela depois do aceite e perde acesso ao endereço', async () => {
     const R = regiao();
-    const b = nova('bernardo');
+    const b = await nova('bernardo');
     await profissional(b, { nome: 'Bernardo', local: R(300) });
-    const a = nova('alma');
+    const a = await nova('alma');
     await perfil(a, 'Alma');
     const id = (await a.post('/api/pedidos', pedidoBase(R()))).dados.pedido.id;
     const o = (await estado(b)).oferta;
@@ -623,11 +811,11 @@ describe('cancelamento e proteção dos dados', () => {
 
   it('terceiros não veem nem alteram pedidos alheios', async () => {
     const R = regiao();
-    const b = nova('basilio');
-    const c = nova('intruso');
+    const b = await nova('basilio');
+    const c = await nova('intruso');
     await profissional(b, { nome: 'Basilio', local: R(300) });
     await perfil(c, 'Intruso');
-    const a = nova('aurora');
+    const a = await nova('aurora');
     await perfil(a, 'Aurora');
     const id = (await a.post('/api/pedidos', pedidoBase(R()))).dados.pedido.id;
     const o = (await estado(b)).oferta;

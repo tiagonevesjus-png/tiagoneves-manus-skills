@@ -5,10 +5,11 @@
   "description": "Resolve 3.0: conexão entre clientes e profissionais (Cloudflare Worker + D1 + PWA)",
   "type": "module",
   "scripts": {
-    "dev": "wrangler d1 migrations apply DB --local && wrangler dev --var DEV_AUTH:1",
+    "dev": "wrangler d1 migrations apply DB --local && wrangler dev",
     "deploy": "wrangler deploy",
     "db:migrar:local": "wrangler d1 migrations apply DB --local",
     "db:migrar:remoto": "wrangler d1 migrations apply DB --remote",
+    "acesso": "node scripts/acesso.mjs",
     "vendor": "node scripts/vendor.mjs",
     "test": "node --test \"test/unit/*.test.js\"",
     "test:api": "node --test --test-concurrency=1 \"test/api/*.test.js\"",

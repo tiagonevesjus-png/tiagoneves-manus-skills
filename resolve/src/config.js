@@ -20,5 +20,10 @@ export function config(env = {}) {
     horizonteDias: numero(env.HORIZONTE_DIAS, 30, 1, 120),
     passoHorarioMin: 30,
     pollMs: 5000,
+    // Validade da sessão em cada aparelho, contada a partir da entrada com o código.
+    sessaoMs: numero(env.SESSAO_DIAS, 90, 1, 365) * 86400000,
+    // Tentativas com código errado (por IP) dentro da janela; ao atingir, bloqueia pelo mesmo tempo.
+    loginMaxFalhas: numero(env.LOGIN_MAX_FALHAS, 10, 3, 100),
+    loginBloqueioMs: numero(env.LOGIN_BLOQUEIO_MINUTOS, 15, 1, 1440) * 60000,
   };
 }

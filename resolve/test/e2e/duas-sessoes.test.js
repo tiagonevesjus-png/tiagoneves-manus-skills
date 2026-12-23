@@ -1,6 +1,7 @@
 // Duas sessões independentes no navegador (cliente e profissional) usando a interface real.
 // Cobre: cadastro, serviço, agenda, online, solicitação, oferta sem endereço, aceite,
-// etapas nos dois aparelhos, histórico, recusa, sem conexão e reconexão.
+// etapas nos dois aparelhos, histórico, recusa, sem conexão e reconexão; e o acesso por
+// código (entrada digitada e por link, convite pelo Perfil, revogação, novo código e saída).
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -8,7 +9,7 @@ import { mkdirSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
-import { iniciarServidor } from '../apoio/servidor.js';
+import { iniciarServidor, entrar, tentarEntrar } from '../apoio/servidor.js';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -21,17 +22,24 @@ const CLIENTE_GPS = { latitude: -23.5505, longitude: -46.6333 };
 const PRO_GPS = { latitude: -23.5605, longitude: -46.6333 }; // ~1,1 km ao sul
 
 let srv;
+let adm; // sessão da administração pela API: cria os convites das sessões do navegador
 let navegador;
 let cli;
 let pro;
 
-async function sessao(email, gps) {
+async function convite(rotulo) {
+  const r = await adm.post('/api/admin/pessoas', { rotulo });
+  assert.equal(r.status, 200, JSON.stringify(r.dados));
+  return r.dados;
+}
+
+// Aparelho novo, ainda sem sessão.
+async function contexto(gps) {
   const ctx = await navegador.newContext({
     viewport: { width: 390, height: 844 },
     deviceScaleFactor: 2,
     locale: 'pt-BR',
     timezoneId: 'America/Sao_Paulo',
-    extraHTTPHeaders: { 'X-Dev-Email': email },
     geolocation: gps,
     permissions: ['geolocation'],
   });
@@ -53,6 +61,15 @@ async function sessao(email, gps) {
   });
   page.on('dialog', (d) => d.accept(''));
   return { ctx, page, erros };
+}
+
+// Pessoa convidada que entra pelo link do convite, como no piloto.
+async function sessao(rotulo, gps) {
+  const s = await contexto(gps);
+  const c = await convite(rotulo);
+  await s.page.goto(`${srv.base}/#/entrar/${c.codigo}`);
+  await s.page.locator('#p-nome').waitFor();
+  return s;
 }
 
 const blocos = new Map();
@@ -84,6 +101,9 @@ async function captura(page, nome) {
 
 const titulo = (page) => page.locator('[data-testid="status-titulo"]');
 
+// Espera os avisos rápidos sumirem (capturas sem aviso de outra ação por cima).
+const semAvisos = (page) => page.locator('.toast').first().waitFor({ state: 'detached', timeout: 8000 }).catch(() => {});
+
 // Consulta, pela API e com a sessão do cliente, se um início de atendimento está livre.
 function horarioLivre(page, inicio) {
   return page.evaluate(async ({ inicio, gps }) => {
@@ -105,10 +125,11 @@ async function preencherLocal(c) {
 }
 
 before(async () => {
-  srv = await iniciarServidor({ porta: 8830, vars: { ALLOWED_EMAILS: '*', OFERTA_SEGUNDOS: OFERTA_S } });
+  srv = await iniciarServidor({ porta: 8830, vars: { OFERTA_SEGUNDOS: OFERTA_S } });
+  adm = await entrar(srv.base, srv.admin.codigo);
   navegador = await chromium.launch();
-  cli = await sessao('cliente.e2e@teste.dev', CLIENTE_GPS);
-  pro = await sessao('profissional.e2e@teste.dev', PRO_GPS);
+  cli = await sessao('Cliente do teste', CLIENTE_GPS);
+  pro = await sessao('Profissional do teste', PRO_GPS);
 });
 
 after(async () => {
@@ -348,5 +369,97 @@ describe('cliente e profissional em aparelhos diferentes', () => {
   it('nenhum erro de JavaScript nas duas sessões', () => {
     assert.deepEqual(cli.erros, []);
     assert.deepEqual(pro.erros, []);
+  });
+});
+
+describe('acesso por código no navegador', () => {
+  let admin;
+  let convidada;
+  const pessoa = (texto) => admin.page.locator('[data-testid="pessoa"]', { hasText: texto });
+
+  it('entrada: código errado mostra o aviso e o certo entra, mesmo digitado em minúsculas', async () => {
+    const s = await contexto(CLIENTE_GPS);
+    const c = await convite('Teste de entrada');
+    const p = s.page;
+    await p.goto(`${srv.base}/`);
+    await p.locator('#codigo-acesso').waitFor();
+    await captura(p, '19-entrar');
+    await p.fill('#codigo-acesso', 'ZZZZ-ZZZZ-ZZZZ-ZZZZ');
+    await p.click('[data-testid="entrar"]');
+    await p.locator('[data-testid="erro-entrar"]', { hasText: 'Código não reconhecido' }).waitFor();
+    await p.fill('#codigo-acesso', c.codigo.replace(/-/g, '').toLowerCase());
+    await p.click('[data-testid="entrar"]');
+    await p.locator('#p-nome').waitFor();
+    assert.deepEqual(s.erros, []);
+    await s.ctx.close();
+  });
+
+  it('administração convida pelo Perfil e a pessoa entra pelo link, que some do endereço', async () => {
+    admin = await contexto(CLIENTE_GPS);
+    const a = admin.page;
+    await a.goto(`${srv.base}/#/entrar/${srv.admin.codigo}`);
+    await a.locator('#p-nome').waitFor();
+    assert.ok(a.url().endsWith('/#/'), `o código ficou no endereço: ${a.url()}`);
+    await a.fill('#p-nome', 'Administração do Piloto');
+    await a.fill('#p-tel', '(11) 95555-4444');
+    await a.click('[data-testid="salvar-perfil"]');
+    await a.click('[data-nav="perfil"]');
+    await a.locator('[data-testid="pessoas"]').waitFor();
+    await a.fill('#convite-rotulo', 'Vizinha do 302');
+    await a.click('[data-testid="convidar"]');
+    const codigo = (await a.locator('[data-testid="codigo-gerado"]').textContent()).trim();
+    assert.match(codigo, /^[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){3}$/);
+    await semAvisos(a);
+    await captura(a, '20-convite');
+    await a.click('[data-testid="fechar-codigo"]');
+    await pessoa('Vizinha do 302').getByText('Ainda não entrou').waitFor();
+
+    convidada = await contexto(PRO_GPS);
+    const v = convidada.page;
+    await v.goto(`${srv.base}/#/entrar/${codigo}`);
+    await v.locator('#p-nome').waitFor();
+    assert.ok(v.url().endsWith('/#/'));
+    await v.fill('#p-nome', 'Vera Lúcia Prado');
+    await v.fill('#p-tel', '(11) 94444-3333');
+    await v.click('[data-testid="salvar-perfil"]');
+    await v.locator('[data-categoria="eletricista"]').waitFor();
+
+    // A lista é carregada ao abrir o Perfil: sai e volta para ver o nome e o aparelho.
+    await a.click('[data-nav="contratar"]');
+    await a.click('[data-nav="perfil"]');
+    await pessoa('Vera Lúcia Prado').getByText('1 aparelho conectado').waitFor();
+    await pessoa('Vera Lúcia Prado').scrollIntoViewIfNeeded();
+    await semAvisos(a);
+    await captura(a, '21-pessoas');
+  });
+
+  it('revogar pelo Perfil leva a pessoa de volta para a tela de entrada', async () => {
+    await pessoa('Vera Lúcia Prado').locator('[data-testid="pessoa-revogar"]').click();
+    await pessoa('Vera Lúcia Prado').locator('.selo-status', { hasText: 'Revogado' }).waitFor();
+    const v = convidada.page;
+    await v.locator('#codigo-acesso').waitFor({ timeout: 15000 });
+    await v.getByText('Sua sessão terminou').waitFor();
+  });
+
+  it('novo código no Perfil aparece uma vez, mantém este aparelho e desconecta os outros', async () => {
+    const a = admin.page;
+    await a.click('[data-testid="novo-codigo"]');
+    const codigo = (await a.locator('[data-testid="codigo-gerado"]').textContent()).trim();
+    await a.click('[data-testid="fechar-codigo"]');
+    await a.reload();
+    await a.locator('[data-testid="pessoas"]').waitFor();
+    assert.equal((await adm.get('/api/eu')).status, 401, 'a sessão aberta pela API (outro aparelho) saiu');
+    assert.equal((await tentarEntrar(srv.base, srv.admin.codigo)).status, 401, 'código antigo recusado');
+    assert.equal((await tentarEntrar(srv.base, codigo)).status, 200);
+  });
+
+  it('sair encerra a sessão e volta para a tela de entrada', async () => {
+    const a = admin.page;
+    await a.click('[data-testid="sair"]');
+    await a.locator('#codigo-acesso').waitFor();
+    await a.reload();
+    await a.locator('#codigo-acesso').waitFor();
+    assert.deepEqual(admin.erros, []);
+    assert.deepEqual(convidada.erros, []);
   });
 });

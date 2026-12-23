@@ -2,7 +2,7 @@
 // Dados (rotas /api) nunca passam pelo cache: vão sempre à rede, então sem conexão
 // nenhuma contratação é enviada. Os blocos do mapa (OpenStreetMap) também não são
 // guardados, conforme a política de uso do OSM.
-const VERSAO = 'resolve-3.0.0-2';
+const VERSAO = 'resolve-3.0.0-3';
 // A página inicial fica guardada como "/": o servidor redireciona /index.html para "/",
 // e resposta que passou por redirecionamento não pode abrir a página sem internet.
 const ARQUIVOS = [
@@ -17,8 +17,10 @@ const ARQUIVOS = [
   '/js/mapa.js',
   '/js/oferta.js',
   '/js/util.js',
+  '/js/telas/acesso.js',
   '/js/telas/acompanhar.js',
   '/js/telas/contratar.js',
+  '/js/telas/entrar.js',
   '/js/telas/pedidos.js',
   '/js/telas/perfil.js',
   '/js/telas/trabalhar.js',
@@ -78,10 +80,10 @@ self.addEventListener('fetch', (evento) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return; // mapa e links externos: rede
-  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/cdn-cgi/')) return; // dados e login: rede
+  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/cdn-cgi/')) return; // dados e caminhos da Cloudflare: rede
 
   if (req.mode === 'navigate') {
-    // Rede primeiro (inclui o redirecionamento para o login); sem rede, a interface guardada.
+    // Rede primeiro; sem rede, a interface guardada.
     evento.respondWith(
       fetch(req)
         .then((r) => (r.ok && r.type === 'basic' ? guardar('/', r) : r))

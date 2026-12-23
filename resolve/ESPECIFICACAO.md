@@ -9,7 +9,7 @@ Marcas usadas: [CONFIRMAR] indica decisão pendente ou dado que não estava no m
 | Texto original | Situação | Motivo |
 |---|---|---|
 | "preservando o endereço atual do aplicativo" | não cumprido | o endereço chatgpt.site exige login do ChatGPT; só quem administra a conta lá pode publicar nele |
-| "Utilizar a autenticação do Sites" | substituído por Cloudflare Access | a autenticação do Sites não está disponível fora da plataforma do ChatGPT. O login ficou isolado em `src/auth.js` para troca futura |
+| "Utilizar a autenticação do Sites" | substituído por login próprio, com código de acesso | a autenticação do Sites não está disponível fora da plataforma do ChatGPT. O Cloudflare Access exigiria cadastrar cartão no Zero Trust, mesmo sem cobrança; por decisão do responsável em 23/12/2026, o app passou a ter login próprio, sem custo e sem cartão (item 2.14) |
 | "Manter os pedidos fictícios anteriores separados dos pedidos compartilhados" | atendido em parte | o código da versão atual não pôde ser lido. Os pedidos fictícios desta versão ficam só no aparelho, na aba Demonstração, e nunca vão ao servidor. Os pedidos fictícios da versão antiga não foram migrados [NÃO LOCALIZADO] |
 | Categorias de serviço | recriadas | a lista da versão atual não foi localizada; foram usadas 10 categorias comuns (eletricista, encanador, limpeza, pintura, montagem de móveis, chaveiro, ar-condicionado, reparos gerais, jardinagem, informática) [CONFIRMAR] |
 
@@ -83,6 +83,20 @@ Como ficou: distância geográfica em linha reta, como pede o texto, sempre indi
 
 Como ficou: a interface abre sem internet, com o último histórico sincronizado e uma faixa de aviso. Solicitar, aceitar, recusar, cancelar e mudar etapas ficam bloqueados até a conexão voltar.
 
+### 2.14 Acesso ao piloto
+
+O texto pede "duas contas autorizadas" e convite da segunda pessoa por e-mail, sem dizer como o acesso é controlado depois.
+
+Como ficou:
+
+- quem administra o piloto convida pelo app (Perfil > Pessoas do piloto). O convite é um link com um código de acesso pessoal; e-mail não é necessário;
+- o código tem 16 caracteres sorteados (80 bits) e aparece uma única vez. O banco guarda só o resumo (SHA-256);
+- ao entrar, o aparelho fica conectado por 90 dias (cookie protegido; o banco guarda só o resumo da sessão);
+- 10 códigos errados em 15 minutos bloqueiam o IP por 15 minutos. A documentação da Cloudflare não diz se o cabeçalho de IP pode ser falsificado [VERIFICAR]; mesmo sem o bloqueio, adivinhar um código é impraticável;
+- cada pessoa pode gerar um novo código: o anterior deixa de valer e os outros aparelhos dela saem;
+- a administração gera novo código para outra pessoa e revoga acessos. Revogar desconecta todos os aparelhos da pessoa, tira o profissional de online e repassa na hora o chamado em aberto; pedidos e atendimentos continuam no histórico. Ninguém revoga o próprio acesso;
+- o primeiro acesso de administração e a recuperação dele são feitos por um script no banco (`npm run acesso`), porque não há recuperação por e-mail.
+
 ## 3. Situação do pedido
 
 ```
@@ -95,13 +109,13 @@ buscando ──> aceito ──> a_caminho ──> chegou ──> em_andamento �
 
 O histórico de cada conta separa o que ela contratou, o que atendeu e os chamados que recebeu (aceitos, recusados, expirados, cancelados).
 
-## 4. Testes executados em 20/12/2026
+## 4. Testes executados em 23/12/2026
 
 | Conjunto | Resultado |
 |---|---|
-| Unidades (distância, agenda e fuso, validação do token, lista do modo sem conexão) | 20 de 20 |
-| API com contas independentes, inclusive uma terceira para o encaminhamento | 26 de 26 |
-| Navegador com duas sessões, cliente e profissional | 8 de 8 |
+| Unidades (distância, agenda e fuso, códigos de acesso e sessão, lista do modo sem conexão) | 19 de 19 |
+| API com contas independentes, inclusive uma terceira para o encaminhamento, e acesso por código | 36 de 36 |
+| Navegador com duas sessões (cliente e profissional) e telas de acesso | 13 de 13 |
 
 Itens de teste pedidos no texto original:
 
@@ -115,8 +129,9 @@ Itens de teste pedidos no texto original:
 | reconexão | navegador (perda de conexão, reabertura sem internet, retorno) |
 | proteção dos dados de cada participante | navegador (chamado sem endereço nem telefone) e API (terceiros não veem nem alteram pedidos alheios) |
 | encaminhamento entre vários profissionais | API, com três contas |
+| acesso por código (item 2.14) | API (formas de digitar, bloqueio por IP, sessão vencida, saída, novo código, convite, revogação com repasse do chamado, limpeza agendada) e navegador (entrada digitada e por link, convite pelo Perfil, revogação, novo código, saída) |
 
-Não testado: celulares reais (Android e iPhone), publicação na Cloudflare com Access e D1 remoto, login do Access no app instalado no iPhone, precisão do GPS em campo, uso com muitas contas ao mesmo tempo.
+Não testado: celulares reais (Android e iPhone), publicação na Cloudflare com Worker e D1 remotos, entrada no app instalado no iPhone, precisão do GPS em campo, uso com muitas contas ao mesmo tempo.
 
 ## 5. Fora do escopo (mantido)
 
@@ -124,10 +139,10 @@ Pagamentos integrados, comissões, notificações com o aplicativo fechado e abe
 
 ## 6. Decisões pendentes
 
-1. Onde publicar: na plataforma do endereço atual (exige acesso à conta do ChatGPT) ou na Cloudflare, numa conta própria [CONFIRMAR].
-2. E-mail da segunda pessoa do piloto [CONFIRMAR].
-3. Lista de categorias [CONFIRMAR].
-4. Prazo para pedidos agendados: 60 segundos, como no texto, ou maior [CONFIRMAR].
-5. Telefone visível para as duas partes depois do aceite [CONFIRMAR].
-6. Cancelamento pelo profissional: reencaminhar sozinho ou deixar o cliente buscar de novo [CONFIRMAR].
-7. Valores padrão: intervalo de 30 minutos, antecedência de 60 minutos, 5 tentativas, agenda de 30 dias [CONFIRMAR].
+Decidido em 23/12/2026: publicar na Cloudflare, no plano gratuito, com login próprio por código de acesso. Com isso, o e-mail da segunda pessoa deixou de ser necessário.
+
+1. Lista de categorias [CONFIRMAR].
+2. Prazo para pedidos agendados: 60 segundos, como no texto, ou maior [CONFIRMAR].
+3. Telefone visível para as duas partes depois do aceite [CONFIRMAR].
+4. Cancelamento pelo profissional: reencaminhar sozinho ou deixar o cliente buscar de novo [CONFIRMAR].
+5. Valores padrão: intervalo de 30 minutos, antecedência de 60 minutos, 5 tentativas, agenda de 30 dias, sessão de 90 dias, bloqueio após 10 códigos errados [CONFIRMAR].

@@ -1,13 +1,41 @@
 -- Resolve 3.0: esquema inicial (Cloudflare D1 / SQLite)
 -- Datas e horas em milissegundos desde 1970 (UTC). Valores em centavos.
 
+-- Cada pessoa entra com um código de acesso pessoal, recebido no convite.
 CREATE TABLE usuarios (
   id TEXT PRIMARY KEY,
-  email TEXT NOT NULL UNIQUE,
+  -- Como quem convidou identifica a pessoa (aparece só na administração).
+  rotulo TEXT NOT NULL DEFAULT '',
   nome TEXT NOT NULL DEFAULT '',
   telefone TEXT NOT NULL DEFAULT '',
+  admin INTEGER NOT NULL DEFAULT 0 CHECK (admin IN (0, 1)),
+  -- SHA-256 do código de acesso. O código em si nunca é gravado.
+  codigo_hash TEXT UNIQUE,
+  codigo_criado_em INTEGER,
+  ultimo_acesso INTEGER,
+  -- Preenchido quando a administração revoga o acesso (o código é apagado junto).
+  revogado_em INTEGER,
   criado_em INTEGER NOT NULL,
   atualizado_em INTEGER NOT NULL
+);
+
+-- Sessões abertas em cada aparelho. O id é o SHA-256 do valor do cookie.
+CREATE TABLE sessoes (
+  id TEXT PRIMARY KEY,
+  usuario_id TEXT NOT NULL REFERENCES usuarios(id),
+  criada_em INTEGER NOT NULL,
+  expira_em INTEGER NOT NULL,
+  ultimo_uso INTEGER NOT NULL
+);
+CREATE INDEX idx_sessoes_usuario ON sessoes (usuario_id);
+CREATE INDEX idx_sessoes_expira ON sessoes (expira_em);
+
+-- Tentativas de entrada com código errado, por IP (guardado como SHA-256).
+CREATE TABLE tentativas_login (
+  chave TEXT PRIMARY KEY,
+  falhas INTEGER NOT NULL,
+  janela_inicio INTEGER NOT NULL,
+  bloqueado_ate INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE profissionais (

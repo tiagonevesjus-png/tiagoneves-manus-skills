@@ -3,6 +3,7 @@ import { Topo, useApp } from '../componentes.js';
 import { put, post } from '../api.js';
 import { apagarTudoDaConta, esquecerConta } from '../armazenamento.js';
 import { fmtTelefone } from '../util.js';
+import { CartaoAcesso, PainelPessoas } from './acesso.js';
 
 let eventoInstalar = null;
 window.addEventListener('beforeinstallprompt', (e) => {
@@ -81,19 +82,19 @@ export function TelaPerfil() {
   }
 
   async function sair() {
-    if (!window.confirm('Sair da conta neste aparelho? Os dados salvos para uso sem internet serão apagados.')) return;
+    const pergunta =
+      'Sair da conta neste aparelho? Os dados salvos para uso sem internet serão apagados e, para entrar de novo, você vai precisar do seu código de acesso.';
+    if (!window.confirm(pergunta)) return;
+    // A sessão só termina no servidor: sem conexão, o aparelho continuaria conectado.
+    try {
+      await post('/api/sair');
+    } catch (e) {
+      app.avisar(e.codigo === 'sem_conexao' ? 'Sem conexão. Para sair com segurança, tente de novo com internet.' : e.message, 'erro');
+      return;
+    }
     apagarTudoDaConta();
     esquecerConta();
-    if (app.modoDev) {
-      try {
-        await post('/api/dev/sair');
-      } catch {
-        /* ignorado */
-      }
-      location.href = '/';
-    } else {
-      location.href = '/cdn-cgi/access/logout';
-    }
+    location.replace('/');
   }
 
   function limpar() {
@@ -106,13 +107,11 @@ export function TelaPerfil() {
     <${Topo} titulo="Perfil" />
     <main class="conteudo">
       <div class="cartao">
-        <div class="suave pequeno">Conta</div>
-        <div class="forte" data-testid="email">${app.eu?.usuario?.email}</div>
-      </div>
-      <div class="cartao">
         <h3>Seus dados</h3>
         <${FormPerfil} />
       </div>
+      <${CartaoAcesso} />
+      ${app.eu?.usuario?.admin ? html`<${PainelPessoas} />` : null}
       ${!instalado()
         ? html`<div class="cartao">
             <h3>Instalar no celular</h3>

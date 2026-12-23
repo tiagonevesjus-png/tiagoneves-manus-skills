@@ -912,3 +912,52 @@ p {
     grid-template-columns: repeat(6, 1fr);
   }
 }
+
+/* Entrada com código de acesso e administração do piloto */
+.entrar {
+  padding-top: 12vh;
+}
+
+.entrar .logo-grande {
+  text-align: center;
+  margin-bottom: 16px;
+}
+
+.campo input.codigo,
+.codigo-acesso {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.codigo-acesso {
+  font-size: 1.3rem;
+  font-weight: 700;
+  text-align: center;
+  padding: 14px 10px;
+  margin: 12px 0;
+  border-radius: 12px;
+  background: var(--primaria-clara);
+  color: var(--primaria-escura);
+  -webkit-user-select: all;
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+
+.pessoa {
+  padding: 12px 0;
+}
+
+.pessoa + .pessoa {
+  border-top: 1px solid var(--borda);
+}
+
+.pessoa .acoes {
+  margin-top: 8px;
+}
+
+.convite {
+  margin-top: 8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--borda);
+}

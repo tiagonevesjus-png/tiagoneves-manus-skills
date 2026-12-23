@@ -2,8 +2,8 @@
 // Os pedidos de demonstração ficam somente neste aparelho e nunca vão ao servidor.
 let prefixo = 'resolve3:anon:';
 
-export function definirConta(email) {
-  prefixo = `resolve3:${email}:`;
+export function definirConta(contaId) {
+  prefixo = `resolve3:${contaId}:`;
 }
 
 export function ler(chave, padrao = null) {
@@ -33,9 +33,9 @@ export function apagarTudoDaConta() {
 }
 
 // Última conta usada neste aparelho (permite abrir sem conexão).
-export function lembrarConta(email) {
+export function lembrarConta(contaId) {
   try {
-    localStorage.setItem('resolve3:ultima_conta', email);
+    localStorage.setItem('resolve3:ultima_conta', contaId);
   } catch {
     /* ignorado */
   }
