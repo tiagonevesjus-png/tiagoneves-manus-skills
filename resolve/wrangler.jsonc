@@ -3,6 +3,9 @@
   "name": "resolve",
   "main": "src/index.js",
   "compatibility_date": "2026-12-01",
+  // Só o endereço resolve.<subdomínio>.workers.dev; sem endereços extras por versão.
+  "workers_dev": true,
+  "preview_urls": false,
   // O Worker atende todas as rotas (inclusive os arquivos estáticos) para aplicar
   // cabeçalhos de segurança e manter o service worker sob controle.
   "assets": {

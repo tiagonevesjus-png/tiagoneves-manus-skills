@@ -113,9 +113,12 @@ O histórico de cada conta separa o que ela contratou, o que atendeu e os chamad
 
 | Conjunto | Resultado |
 |---|---|
-| Unidades (distância, agenda e fuso, códigos de acesso e sessão, lista do modo sem conexão) | 19 de 19 |
+| Unidades (distância, agenda e fuso, códigos de acesso e sessão, arquivos embutidos, lista do modo sem conexão) | 25 de 25 |
 | API com contas independentes, inclusive uma terceira para o encaminhamento, e acesso por código | 36 de 36 |
 | Navegador com duas sessões (cliente e profissional) e telas de acesso | 13 de 13 |
+| Os mesmos testes de navegador no modo de publicação (arquivos embutidos no Worker) | 13 de 13 |
+
+Publicação conferida no endereço publicado, em 23/12/2026: arquivos da interface com o tipo certo, cabeçalhos de segurança, recusa sem sessão, entrada com código (cookie com `Secure` e prefixo `__Host-`), saída, recusa de código errado e de pedido vindo de outro site, tela de entrada e service worker no navegador.
 
 Itens de teste pedidos no texto original:
 
@@ -131,7 +134,7 @@ Itens de teste pedidos no texto original:
 | encaminhamento entre vários profissionais | API, com três contas |
 | acesso por código (item 2.14) | API (formas de digitar, bloqueio por IP, sessão vencida, saída, novo código, convite, revogação com repasse do chamado, limpeza agendada) e navegador (entrada digitada e por link, convite pelo Perfil, revogação, novo código, saída) |
 
-Não testado: celulares reais (Android e iPhone), publicação na Cloudflare com Worker e D1 remotos, entrada no app instalado no iPhone, precisão do GPS em campo, uso com muitas contas ao mesmo tempo.
+Não testado: celulares reais (Android e iPhone), entrada no app instalado no iPhone, precisão do GPS em campo, uso com muitas contas ao mesmo tempo.
 
 ## 5. Fora do escopo (mantido)
 
@@ -139,7 +142,7 @@ Pagamentos integrados, comissões, notificações com o aplicativo fechado e abe
 
 ## 6. Decisões pendentes
 
-Decidido em 23/12/2026: publicar na Cloudflare, no plano gratuito, com login próprio por código de acesso. Com isso, o e-mail da segunda pessoa deixou de ser necessário.
+Decidido em 23/12/2026: publicar na Cloudflare, no plano gratuito, com login próprio por código de acesso. Com isso, o e-mail da segunda pessoa deixou de ser necessário. Publicado no mesmo dia; o endereço não consta deste repositório, que é público.
 
 1. Lista de categorias [CONFIRMAR].
 2. Prazo para pedidos agendados: 60 segundos, como no texto, ou maior [CONFIRMAR].

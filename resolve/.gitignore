@@ -2,3 +2,6 @@ node_modules/
 .wrangler/
 .dev.vars
 test-results/
+# gerados por scripts/producao.mjs a cada publicação
+src/gerado/
+wrangler.producao.jsonc

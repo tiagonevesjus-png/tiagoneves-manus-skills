@@ -1,10 +1,13 @@
 // Sobe um `wrangler dev` local com banco D1 novo (vazio) para os testes. A conta de
 // administração é criada pelo mesmo script do primeiro acesso em produção (scripts/acesso.mjs).
+// Com RESOLVE_MODO=embutido, o servidor roda como na publicação: src/producao.js, com os
+// arquivos de public/ embutidos no Worker em vez do binding ASSETS.
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gerarArquivosEmbutidos, gerarConfigProducao } from '../../scripts/producao.mjs';
 
 const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -21,7 +24,12 @@ function executar(cmd, args, env) {
 export async function iniciarServidor({ porta, vars = {} }) {
   const dir = mkdtempSync(path.join(tmpdir(), 'resolve-d1-'));
   const env = { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' };
-  await executar('npx', ['wrangler', 'd1', 'migrations', 'apply', 'DB', '--local', '--persist-to', dir], env);
+  const config = [];
+  if (process.env.RESOLVE_MODO === 'embutido') {
+    gerarArquivosEmbutidos();
+    config.push('--config', gerarConfigProducao({ remoto: false }));
+  }
+  await executar('npx', ['wrangler', 'd1', 'migrations', 'apply', 'DB', '--local', '--persist-to', dir, ...config], env);
   const saida = await executar(
     'node',
     ['scripts/acesso.mjs', '--local', '--persist-to', dir, '--admin', '--rotulo', 'Administração', '--json'],
@@ -29,7 +37,7 @@ export async function iniciarServidor({ porta, vars = {} }) {
   );
   const admin = JSON.parse(saida.trim().split('\n').pop());
   const args = [
-    'wrangler', 'dev', '--port', String(porta), '--ip', '127.0.0.1', '--persist-to', dir,
+    'wrangler', 'dev', ...config, '--port', String(porta), '--ip', '127.0.0.1', '--persist-to', dir,
     '--test-scheduled', '--show-interactive-dev-session=false',
   ];
   for (const [k, v] of Object.entries(vars)) args.push('--var', `${k}:${v}`);

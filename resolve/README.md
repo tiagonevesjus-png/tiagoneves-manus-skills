@@ -13,7 +13,7 @@ Piloto privado: só entra quem recebeu um convite com código de acesso. O login
 |---|---|
 | Aplicativo (cliente e profissional) | pronto, testado localmente com duas sessões |
 | Publicação no endereço atual (chatgpt.site) | não feita, ver "Endereço atual" |
-| Publicação na Cloudflare | não feita, depende de uma conta gratuita (passo a passo abaixo) |
+| Publicação na Cloudflare | feita em 23/12/2026, no plano gratuito; o endereço não fica neste repositório, que é público |
 | Teste em celulares reais | não feito |
 
 ## Rodar no computador
@@ -37,30 +37,34 @@ Abra o link mostrado (ou http://localhost:8787 e digite o código). Para simular
 ## Testes
 
 ```
-npm test           # unidades: distância, agenda, códigos de acesso, lista do modo sem conexão (19 testes)
-npm run test:api   # API com contas independentes, encaminhamento com três contas e acesso por código (36 testes)
-npm run test:e2e   # navegador com duas sessões (cliente e profissional) e telas de acesso (13 testes)
+npm test                     # unidades: distância, agenda, códigos de acesso, arquivos embutidos, modo sem conexão (25 testes)
+npm run test:api             # API com contas independentes, encaminhamento com três contas e acesso por código (36 testes)
+npm run test:e2e             # navegador com duas sessões (cliente e profissional) e telas de acesso (13 testes)
+npm run test:e2e:publicacao  # os mesmos testes de navegador no modo de publicação, com os arquivos embutidos (13 testes)
 ```
 
 Os testes de API e de navegador sobem um servidor local com banco vazio a cada execução, criam a administração com o mesmo script do primeiro acesso em produção e usam prazos curtos (3 s e 15 s) no lugar dos 60 s. Para gerar capturas de tela com o mapa real, defina `MAPA_REAL=1` e `CAPTURAS_DIR` com a pasta de destino.
 
 ## Publicar na Cloudflare
 
-Usa só o plano gratuito: Workers, banco D1 e o endereço `workers.dev`. A documentação desses serviços não menciona cartão para o plano gratuito; toda conta começa nele [VERIFICAR na criação da conta].
+Usa só o plano gratuito: Workers, banco D1 e o endereço `workers.dev`. A página oficial de criação de conta não menciona cartão; toda conta começa no plano gratuito.
 
 1. Criar uma conta gratuita em https://dash.cloudflare.com/sign-up
-2. Entrar pelo terminal: `npx wrangler login` (ou definir `CLOUDFLARE_API_TOKEN` e `CLOUDFLARE_ACCOUNT_ID`).
-3. Criar o banco: `npx wrangler d1 create resolve` e copiar o `database_id` mostrado para `wrangler.jsonc`.
-4. Criar as tabelas: `npm run db:migrar:remoto`
-5. Publicar: `npm run deploy`. O endereço será parecido com `https://resolve.<seu-subdominio>.workers.dev`.
-6. Criar o acesso de administração, trocando o endereço pelo do passo 5:
+2. Entrar pelo terminal: `npx wrangler login`, ou definir `CLOUDFLARE_API_TOKEN` e `CLOUDFLARE_ACCOUNT_ID`. Um token próprio (perfil > API tokens > Create Token, token personalizado com política de conta) precisa só de Workers Scripts: Edit, D1: Edit e Account Settings: Read.
+3. Conta nova não tem o endereço `workers.dev`: abra uma vez a página Workers & Pages do painel (https://dash.cloudflare.com/?to=/:account/workers/workers-and-pages), que o cria sozinha. Também dá para criar pela API (`PUT /accounts/<conta>/workers/subdomain`), como foi feito no piloto.
+4. Criar o banco: `npx wrangler d1 create resolve`. Não é preciso copiar o identificador: os scripts encontram o banco pelo nome, e o `wrangler.jsonc` fica sem dados da conta.
+5. Criar as tabelas: `npm run db:migrar:remoto`
+6. Publicar: `npm run deploy`. O endereço será parecido com `https://resolve.<seu-subdominio>.workers.dev`.
+7. Criar o acesso de administração, trocando o endereço pelo do passo 6:
 
    ```
    npm run acesso -- --remoto --admin --url https://resolve.<seu-subdominio>.workers.dev
    ```
 
    O código e o link aparecem uma única vez (o banco guarda só o resumo do código).
-7. Abrir o link no celular, preencher nome e telefone e, em Perfil > Acesso, tocar em "Gerar novo código". O código mostrado no terminal deixa de valer e o novo fica só com você.
+8. Abrir o link no celular, preencher nome e telefone e, em Perfil > Acesso, tocar em "Gerar novo código". O código mostrado no terminal deixa de valer e o novo fica só com você.
+
+Na publicação, os arquivos de `public/` vão embutidos no próprio Worker (`src/producao.js`, montado por `scripts/publicar.mjs`). O envio separado de arquivos estáticos da Cloudflare usa uma autorização temporária própria, e proxies que reescrevem o cabeçalho `Authorization` fazem esse envio falhar; foi o que aconteceu na primeira tentativa de publicação do piloto. Embutidos, os arquivos seguem com o Worker numa única chamada. No computador e nos testes, o binding `ASSETS` continua em uso; `npm run test:e2e:publicacao` confere o modo de publicação no navegador.
 
 ### Limites do plano gratuito
 
@@ -109,12 +113,15 @@ O endereço `resolve-servicos.nuttyprawn16.chatgpt.site` pede login do ChatGPT e
 
 | Caminho | Conteúdo |
 |---|---|
-| `src/index.js` | entrada do Worker, cabeçalhos de segurança, tarefa agendada |
+| `src/worker.js` | o Worker: rotas da API, arquivos da interface, cabeçalhos de segurança, tarefa agendada |
+| `src/index.js` | entrada do desenvolvimento e dos testes (arquivos pelo binding `ASSETS`) |
+| `src/producao.js`, `src/publico.js` | entrada da publicação, com os arquivos de `public/` embutidos, e a entrega desses arquivos |
 | `src/rotas.js` | rotas da API (todas exigem sessão, exceto `/api/saude`, `/api/entrar` e `/api/sair`) |
 | `src/auth.js` | entrada com código, sessão em cookie, limite de tentativas, saída |
 | `src/codigos.js` | geração e conferência dos códigos de acesso e dos valores de sessão |
 | `src/acessos.js` | novo código, convite, lista de pessoas e revogação (administração) |
 | `scripts/acesso.mjs` | primeiro acesso e recuperação, direto no banco pelo wrangler |
+| `scripts/publicar.mjs`, `scripts/producao.mjs` | publicação: gera os arquivos embutidos e a configuração com o banco encontrado pelo nome (os dois ficam fora do Git) |
 | `src/despacho.js` | escolha do próximo profissional elegível, criação e expiração de chamados |
 | `src/dominio.js` | pedidos, aceite, recusa, cancelamento, etapas, agenda e histórico |
 | `src/visoes.js` | o que cada lado pode ver (endereço e telefone só depois do aceite) |

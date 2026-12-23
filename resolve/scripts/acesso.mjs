@@ -7,14 +7,12 @@
 //   npm run acesso -- --remoto --listar
 //   npm run acesso -- --remoto --redefinir ID_DA_PESSOA
 //
-// Use --local em vez de --remoto para o banco do `npm run dev`.
+// Use --local em vez de --remoto para o banco do `npm run dev`. Com --remoto, o banco é
+// encontrado pelo nome na conta (o identificador não fica no repositório; veja producao.mjs).
 
 import { spawnSync } from 'node:child_process';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { gerarCodigo, formatarCodigo, hashCodigo } from '../src/codigos.js';
-
-const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+import { RAIZ, gerarConfigProducao } from './producao.mjs';
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 function falhar(msg) {
@@ -40,9 +38,22 @@ function lerArgs(argv) {
   return a;
 }
 
+let configRemota;
+function configDoBancoRemoto() {
+  if (!configRemota) {
+    try {
+      configRemota = gerarConfigProducao({ remoto: true });
+    } catch (erro) {
+      falhar(erro.message);
+    }
+  }
+  return configRemota;
+}
+
 // Executa SQL no banco e devolve os resultados (saída --json do wrangler).
 function executar(args, sql) {
   const cmd = ['wrangler', 'd1', 'execute', 'DB', args.remoto ? '--remote' : '--local', '--json', '--command', sql];
+  if (args.remoto) cmd.push('--config', configDoBancoRemoto());
   if (args.persist_to) cmd.push('--persist-to', args.persist_to);
   const r = spawnSync('npx', cmd, {
     cwd: RAIZ,
